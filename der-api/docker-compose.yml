@@ -1,0 +1,88 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  DER API  –  IEC 61850 PQM Gateway
+#  2 containers: der-api (Go) + der-postgres (PostgreSQL)
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── Redis (write buffer) ────────────────────────────────────────────────────
+  der-redis:
+    image: redis:7-alpine
+    container_name: der-redis
+    restart: unless-stopped
+    command: redis-server --maxmemory 512mb --maxmemory-policy allkeys-lru --appendonly no
+    ports:
+      - "6379:6379"
+    networks:
+      - der-net
+
+  # ── PostgreSQL (แยก container ตามที่ต้องการ) ───────────────────────────────
+  der-postgres:
+    image: postgres:16-alpine
+    container_name: der-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB:       ${DB_NAME:-der_db}
+      POSTGRES_USER:     ${DB_USER:-der_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-der_password}
+      TZ: Asia/Bangkok
+    volumes:
+      - der_pgdata:/var/lib/postgresql/data
+    ports:
+      - "${DB_EXPOSE_PORT:-5432}:5432"   # เปิด port ออก host สำหรับ DBeaver / pgAdmin
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-der_user} -d ${DB_NAME:-der_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - der-net
+
+  # ── DER API (Go application) ─────────────────────────────────────────────
+  der-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: der-api
+    restart: unless-stopped
+    depends_on:
+      der-postgres:
+        condition: service_healthy
+      der-redis:
+        condition: service_started
+    environment:
+      SERVER_PORT:  ${SERVER_PORT:-8080}
+      GIN_MODE:     ${GIN_MODE:-release}
+      DB_HOST:      der-postgres
+      DB_PORT:      5432
+      DB_NAME:      ${DB_NAME:-der_db}
+      DB_USER:      ${DB_USER:-der_user}
+      DB_PASSWORD:  ${DB_PASSWORD:-der_password}
+      DB_SSL_MODE:  ${DB_SSL_MODE:-disable}
+      API_KEY:      ${API_KEY:-changeme-api-key}
+      # Keycloak — ปล่อยว่างถ้ายังไม่ migrate
+      KEYCLOAK_URL:           ${KEYCLOAK_URL:-}
+      KEYCLOAK_REALM:         ${KEYCLOAK_REALM:-}
+      KEYCLOAK_CLIENT_ID:     ${KEYCLOAK_CLIENT_ID:-}
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:-}
+      REDIS_HOST:     der-redis
+      REDIS_PORT:     6379
+      REDIS_USER:     ${REDIS_USER:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_DB:       ${REDIS_DB:-0}
+      REDIS_PREFIX:   ${REDIS_PREFIX:-der}
+      TZ: Asia/Bangkok
+    ports:
+      - "${SERVER_PORT:-8080}:8080"
+    networks:
+      - der-net
+
+volumes:
+  der_pgdata:
+    driver: local
+
+networks:
+  der-net:
+    driver: bridge

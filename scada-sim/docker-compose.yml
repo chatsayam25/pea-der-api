@@ -1,0 +1,117 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Full Stack Test Environment
+#
+#  3 containers:
+#    ① der-postgres  — PostgreSQL database
+#    ② der-api       — DER API (Go, port 8080)
+#    ③ scada-sim     — SCADA Simulator + Dashboard (Go, port 9090)
+#
+#  Usage:
+#    docker compose up -d --build
+#    open http://localhost:9090   ← SCADA Dashboard
+#    open http://localhost:8080/health ← DER API health
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── 1. Redis (write buffer) ────────────────────────────────────────────────
+  der-redis:
+    image: redis:7-alpine
+    container_name: der-redis
+    restart: unless-stopped
+    command: redis-server --maxmemory 512mb --maxmemory-policy allkeys-lru --appendonly no
+    networks:
+      - der-net
+
+  # ── 2. PostgreSQL ──────────────────────────────────────────────────────────
+  der-postgres:
+    image: postgres:16-alpine
+    container_name: der-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB:       der_db
+      POSTGRES_USER:     der_user
+      POSTGRES_PASSWORD: der_password
+      TZ: Asia/Bangkok
+    volumes:
+      - der_pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U der_user -d der_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - der-net
+
+  # ── 3. DER API ─────────────────────────────────────────────────────────────
+  der-api:
+    build:
+      context: ../der-api          # path to der-api project (sibling folder)
+      dockerfile: Dockerfile
+    image: der-api:latest
+    container_name: der-api
+    restart: unless-stopped
+    depends_on:
+      der-postgres:
+        condition: service_healthy
+      der-redis:
+        condition: service_started
+    environment:
+      SERVER_PORT:  8080
+      GIN_MODE:     release
+      DB_HOST:      der-postgres
+      DB_PORT:      5432
+      DB_NAME:      der_db
+      DB_USER:      der_user
+      DB_PASSWORD:  der_password
+      DB_SSL_MODE:  disable
+      API_KEY:      ${API_KEY:-changeme-api-key}
+      REDIS_HOST:     der-redis
+      REDIS_PORT:     6379
+      REDIS_USER:     ${REDIS_USER:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_DB:       ${REDIS_DB:-0}
+      REDIS_PREFIX:   ${REDIS_PREFIX:-der}
+      TZ: Asia/Bangkok
+    ports:
+      - "8080:8080"
+    networks:
+      - der-net
+
+  # ── 4. SCADA Simulator ─────────────────────────────────────────────────────
+  scada-sim:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: scada-sim:latest
+    container_name: scada-sim
+    restart: unless-stopped
+    depends_on:
+      - der-api
+    environment:
+      SERVER_PORT:   9090
+      DER_API_URL:   http://der-api:8080
+      DER_API_KEY:   ${API_KEY:-changeme-api-key}
+      DER_API_TOKEN: ${DER_API_TOKEN:-sim-token}
+      TICK_MS:       ${TICK_MS:-3000}      # ms between MMXU sends per device
+      MSQI_EVERY:    ${MSQI_EVERY:-5}      # send MSQI every N ticks
+      MHAN_EVERY:    ${MHAN_EVERY:-10}     # send MHAN every N ticks
+      ENERGY_EVERY:  ${ENERGY_EVERY:-60}   # send Energy every N ticks
+      MAX_WORKERS:   4
+      TZ: Asia/Bangkok
+    ports:
+      - "9090:9090"        # SCADA Web Dashboard
+    networks:
+      - der-net
+
+volumes:
+  der_pgdata:
+    driver: local
+
+networks:
+  der-net:
+    driver: bridge

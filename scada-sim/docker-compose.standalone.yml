@@ -1,0 +1,37 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  SCADA Simulator ONLY
+#  ใช้เมื่อ der-api และ der-postgres รันอยู่แล้ว (เช่น จาก der-api/docker-compose.yml)
+#
+#  1. เริ่ม der-api stack ก่อน:
+#       cd ../der-api && docker compose up -d
+#
+#  2. เริ่ม scada-sim:
+#       docker compose -f docker-compose.standalone.yml up -d --build
+#
+#  3. เปิด Dashboard:
+#       http://localhost:9090
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+  scada-sim:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: scada-sim:latest
+    container_name: scada-sim
+    restart: unless-stopped
+    environment:
+      SERVER_PORT:   9090
+      DER_API_URL:   ${DER_API_URL:-http://localhost:8080}
+      DER_API_KEY:   ${API_KEY:-changeme-api-key}
+      TICK_MS:       ${TICK_MS:-3000}
+      MSQI_EVERY:    5
+      MHAN_EVERY:    10
+      ENERGY_EVERY:  60
+      MAX_WORKERS:   4
+      TZ: Asia/Bangkok
+    ports:
+      - "9090:9090"
+    network_mode: host   # ใช้ host network เพื่อเข้าถึง localhost:8080
